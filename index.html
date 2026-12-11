@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Gizli Kamera Dedektörü</title>
+<meta name="theme-color" content="#0a0e14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kamera Dedektörü">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+  :root{
+    --bg:#0a0e14; --panel:#131a26; --panel2:#1b2433; --line:#263347;
+    --txt:#e6edf6; --mut:#8aa0bd; --accent:#2fe0c0; --accent2:#19b6ff;
+    --warn:#ffcc55; --danger:#ff5d6c; --ok:#53e08a;
+    --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0;display:flex;flex-direction:column}
+
+  /* ---- Camera stage ---- */
+  #stage{position:relative;flex:1;min-height:0;background:#000;overflow:hidden}
+  #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+  #overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #crosshair{position:absolute;top:50%;left:50%;width:46px;height:46px;transform:translate(-50%,-50%);
+    border:2px solid rgba(255,255,255,.35);border-radius:50%;pointer-events:none}
+  #crosshair:before,#crosshair:after{content:"";position:absolute;background:rgba(255,255,255,.35)}
+  #crosshair:before{left:50%;top:-10px;width:1px;height:12px;transform:translateX(-50%)}
+  #crosshair:after{top:50%;left:-10px;height:1px;width:12px;transform:translateY(-50%)}
+
+  /* ---- Top status ---- */
+  #top{position:absolute;top:0;left:0;right:0;padding:calc(var(--safe-t) + 10px) 12px 10px;
+    display:flex;gap:8px;align-items:flex-start;justify-content:space-between;
+    background:linear-gradient(#000a,transparent);z-index:5}
+  .badge{display:flex;flex-direction:column;gap:2px;background:#0b1220cc;border:1px solid var(--line);
+    border-radius:12px;padding:8px 11px;backdrop-filter:blur(6px);min-width:112px}
+  .badge .k{font-size:10px;letter-spacing:.08em;color:var(--mut);text-transform:uppercase}
+  .badge .v{font-size:19px;font-weight:700;line-height:1.1}
+  #hitBadge .v{color:var(--ok)}
+  #hitBadge.alert{border-color:var(--danger)}
+  #hitBadge.alert .v{color:var(--danger)}
+  #modeBadge .v{color:var(--accent)}
+
+  /* ---- Help banner ---- */
+  #hint{position:absolute;left:12px;right:12px;bottom:12px;z-index:5;
+    background:#0b1220d9;border:1px solid var(--line);border-radius:14px;padding:11px 13px;
+    font-size:13px;line-height:1.45;color:var(--txt);backdrop-filter:blur(6px)}
+  #hint b{color:var(--accent)}
+
+  /* ---- Permission / error screen ---- */
+  #gate{position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:26px;gap:16px;
+    background:radial-gradient(120% 90% at 50% 0%,#15202f,#0a0e14)}
+  #gate h1{font-size:22px;margin:0}
+  #gate p{margin:0;color:var(--mut);font-size:14px;line-height:1.5;max-width:340px}
+  #gate .big{font-size:46px}
+  .btn{appearance:none;border:none;border-radius:14px;padding:15px 22px;font-size:16px;font-weight:700;
+    color:#06211d;background:linear-gradient(135deg,var(--accent),var(--accent2));
+    box-shadow:0 8px 24px #0008}
+  .btn:active{transform:scale(.97)}
+  .err{color:var(--danger);font-size:13px;max-width:340px}
+
+  /* ---- Bottom controls ---- */
+  #controls{background:var(--panel);border-top:1px solid var(--line);
+    padding:12px 12px calc(var(--safe-b) + 12px);display:flex;flex-direction:column;gap:12px}
+  #modes{display:flex;gap:8px}
+  .mbtn{flex:1;border:1px solid var(--line);background:var(--panel2);color:var(--mut);
+    border-radius:12px;padding:12px 8px;font-size:13px;font-weight:700;text-align:center}
+  .mbtn .ic{display:block;font-size:20px;margin-bottom:3px}
+  .mbtn.on{color:var(--txt);border-color:var(--accent);background:#10342e;
+    box-shadow:inset 0 0 0 1px var(--accent)}
+  #row2{display:flex;gap:8px;align-items:center}
+  .tog{flex:0 0 auto;border:1px solid var(--line);background:var(--panel2);color:var(--mut);
+    border-radius:12px;padding:12px 14px;font-size:13px;font-weight:700;display:flex;align-items:center;gap:7px}
+  .tog.on{color:#06211d;background:linear-gradient(135deg,var(--warn),#ffa83d);border-color:transparent}
+  .tog:disabled{opacity:.4}
+  #sens{flex:1;display:flex;flex-direction:column;gap:3px}
+  #sens label{font-size:11px;color:var(--mut);display:flex;justify-content:space-between}
+  #sens input{width:100%;accent-color:var(--accent)}
+  #listBtn{width:100%;border:1px solid var(--line);background:var(--panel2);color:var(--txt);
+    border-radius:12px;padding:13px;font-size:14px;font-weight:700;display:flex;
+    align-items:center;justify-content:center;gap:8px}
+
+  /* ---- Checklist sheet ---- */
+  #sheet{position:fixed;inset:0;z-index:30;background:#000a;display:none;align-items:flex-end}
+  #sheet.open{display:flex}
+  #sheetInner{width:100%;max-height:82%;background:var(--panel);border-radius:20px 20px 0 0;
+    border-top:1px solid var(--line);display:flex;flex-direction:column;animation:up .22s ease}
+  @keyframes up{from{transform:translateY(100%)}to{transform:translateY(0)}}
+  #sheetHead{padding:16px 18px 10px;display:flex;align-items:center;justify-content:space-between;
+    border-bottom:1px solid var(--line)}
+  #sheetHead h2{margin:0;font-size:17px}
+  #sheetHead button{background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+    border-radius:10px;width:34px;height:34px;font-size:18px}
+  #sheetBody{overflow:auto;padding:12px 16px calc(var(--safe-b) + 20px)}
+  .sec{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);
+    margin:16px 0 8px;font-weight:700}
+  .item{display:flex;gap:11px;padding:11px;border:1px solid var(--line);border-radius:12px;
+    margin-bottom:8px;background:var(--panel2);align-items:flex-start}
+  .item input{width:20px;height:20px;margin-top:1px;accent-color:var(--accent);flex:0 0 auto}
+  .item .t{font-size:14px;line-height:1.4}
+  .item .t small{display:block;color:var(--mut);font-size:12px;margin-top:2px}
+  .note{background:#1a2230;border:1px solid var(--line);border-radius:12px;padding:12px;
+    font-size:12.5px;line-height:1.5;color:var(--mut);margin-top:14px}
+  .note b{color:var(--warn)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="overlay"></canvas>
+    <div id="crosshair"></div>
+
+    <div id="top">
+      <div class="badge" id="modeBadge"><span class="k">Mod</span><span class="v" id="modeTxt">Lens</span></div>
+      <div class="badge" id="hitBadge"><span class="k">Şüpheli nokta</span><span class="v" id="hitTxt">0</span></div>
+    </div>
+
+    <div id="hint"></div>
+
+    <div id="gate">
+      <div class="big">📷</div>
+      <h1>Gizli Kamera Dedektörü</h1>
+      <p>Telefonun kamerasını kullanarak lens yansımalarını ve gece görüş (kızılötesi) LED'lerini arar. Başlamak için kamera iznini ver.</p>
+      <button class="btn" id="startBtn">Kamerayı Başlat</button>
+      <div class="err" id="errBox"></div>
+    </div>
+  </div>
+
+  <div id="controls">
+    <div id="modes">
+      <div class="mbtn on" data-mode="lens"><span class="ic">🔦</span>Lens tarama</div>
+      <div class="mbtn" data-mode="ir"><span class="ic">🌙</span>Gece / IR</div>
+    </div>
+    <div id="row2">
+      <button class="tog" id="torchBtn" disabled><span>💡</span><span id="torchLbl">Flaş</span></button>
+      <div id="sens">
+        <label><span>Hassasiyet</span><span id="sensVal">Orta</span></label>
+        <input type="range" id="sensInput" min="1" max="5" step="1" value="3">
+      </div>
+      <button class="tog" id="freezeBtn"><span>⏸</span><span>Dondur</span></button>
+    </div>
+    <button id="listBtn"><span>📋</span> Fiziksel Kontrol Listesi (nereye bakmalı)</button>
+  </div>
+</div>
+
+<div id="sheet">
+  <div id="sheetInner">
+    <div id="sheetHead"><h2>📋 Fiziksel Kontrol Listesi</h2><button id="sheetClose">✕</button></div>
+    <div id="sheetBody">
+      <div class="sec">Önce bunları yap</div>
+      <div class="item"><input type="checkbox"><div class="t">Odadaki tüm ışıkları kapat, perdeleri çek<small>Gece/IR modu karanlıkta çalışır; lens taramasında da kontrast artar.</small></div></div>
+      <div class="item"><input type="checkbox"><div class="t">Telefonu yavaşça gezdir, her noktada 2-3 sn bekle<small>Lens yansıması ancak doğru açıda parlar; hızlı geçersen kaçırırsın.</small></div></div>
+
+      <div class="sec">En sık saklanan yerler</div>
+      <div class="item"><input type="checkbox"><div class="t">Duman dedektörü / yangın sensörü<small>Tavandaki en yaygın yer — yatağa tam bakar.</small></div></div>
+      <div class="item"><input type="checkbox"><div class="t">Çalar saat, masa saati, radyo</div></div>
+      <div class="item"><input type="checkbox"><div class="t">Telefon şarj adaptörü / USB priz / çoklu priz<small>İçinde kamera olan "şarj kafası" çok yaygın.</small></div></div>
+      <div class="item"><input type="checkbox"><div class="t">TV, TV altı ünite, uydu alıcısı, hoparlör</div></div>
+      <div class="item"><input type="checkbox"><div class="t">Prizler, elektrik anahtarları, uzatma kabloları</div></div>
+      <div class="item"><input type="checkbox"><div class="t">Hava deliği / klima ızgarası / havalandırma</div></div>
+
+      <div class="sec">Mahrem alanlara bakan açılar</div>
+      <div class="item"><input type="checkbox"><div class="t">Yatağa doğrudan bakan her nesne<small>Kitaplık, tablo, ayna kenarı, abajur, bitki.</small></div></div>
+      <div class="item"><input type="checkbox"><div class="t">Duş / lavabo / tuvalete bakan açılar<small>Banyoda şampuan şişesi, havlu askısı, ayna arkası.</small></div></div>
+      <div class="item"><input type="checkbox"><div class="t">Giyinme alanı, dolap, soyunma köşesi</div></div>
+
+      <div class="sec">İpuçları</div>
+      <div class="item"><input type="checkbox"><div class="t">Tek yönlü (çift taraflı) ayna testi<small>Aynaya parmağını değdir: parmak ile yansıması arasında boşluk yoksa, arkası görülebilir olabilir.</small></div></div>
+      <div class="item"><input type="checkbox"><div class="t">Gereksiz yere açıkta duran küçük delikler<small>Mercek için 1-2 mm'lik bir delik yeterli.</small></div></div>
+
+      <div class="note"><b>Önemli:</b> İşaretlenen her parlak nokta kamera değildir — metal, cam, gözlük, sudan da yansıma gelir. Her şüpheli noktaya <b>elinle yaklaş ve incele.</b> Gerçek lens, açını değiştirsen bile parlayan, küçük ve sabit bir noktadır. Bir kamera bulursan: fotoğrafını çek, cihaza dokunma, konakladığın platforma (Airbnb/otel) bildir, gerekirse polisi ara.</div>
+    </div>
+  </div>
+</div>
+
+<canvas id="proc" style="display:none"></canvas>
+
+<script>
+(function(){
+  "use strict";
+  const video=document.getElementById('video');
+  const overlay=document.getElementById('overlay'), octx=overlay.getContext('2d');
+  const proc=document.getElementById('proc'), pctx=proc.getContext('2d',{willReadFrequently:true});
+  const gate=document.getElementById('gate'), errBox=document.getElementById('errBox');
+  const startBtn=document.getElementById('startBtn');
+  const torchBtn=document.getElementById('torchBtn'), torchLbl=document.getElementById('torchLbl');
+  const freezeBtn=document.getElementById('freezeBtn');
+  const hitTxt=document.getElementById('hitTxt'), hitBadge=document.getElementById('hitBadge');
+  const modeTxt=document.getElementById('modeTxt'), modeBadge=document.getElementById('modeBadge');
+  const hint=document.getElementById('hint');
+  const sensInput=document.getElementById('sensInput'), sensVal=document.getElementById('sensVal');
+  const sheet=document.getElementById('sheet');
+
+  let stream=null, track=null, mode='lens', torchOn=false, frozen=false, running=false;
+  let hasTorch=false;
+  const sensNames=['Çok düşük','Düşük','Orta','Yüksek','Çok yüksek'];
+  // luminance threshold per sensitivity (lower = more sensitive = more hits)
+  const thrByMode={ lens:[250,242,232,220,205], ir:[235,220,205,188,170] };
+
+  const hints={
+    lens:'<b>Lens modu:</b> Flaşı aç, telefonu yavaşça gezdir. Kamera mercekleri ışığı geri yansıtır; ekranda <b>minik parlak nokta</b> olarak işaretlenir. Her noktaya yaklaşıp incele.',
+    ir:'<b>Gece / IR modu:</b> Ön kameraya geçildi, flaşı kapat ve odayı karart. Gece görüşlü kameraların <b>kızılötesi LED\'leri</b> göz görmez ama burada parlar. Köşeleri, dedektörleri, saatleri tara.'
+  };
+
+  function setMode(m){
+    mode=m; frozen=false; freezeBtn.classList.remove('on');
+    document.querySelectorAll('.mbtn').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
+    modeTxt.textContent = m==='lens'?'Lens':'IR';
+    hint.innerHTML = hints[m];
+    restart();
+  }
+
+  async function restart(){
+    if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; track=null; }
+    const facing = mode==='ir' ? 'user' : 'environment';
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio:false,
+        video:{ facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:720} }
+      });
+    }catch(e){
+      try{ stream = await navigator.mediaDevices.getUserMedia({audio:false,video:true}); }
+      catch(e2){ showError(e2); return; }
+    }
+    video.srcObject=stream;
+    track=stream.getVideoTracks()[0];
+    // torch capability
+    hasTorch=false; torchOn=false; torchBtn.classList.remove('on');
+    try{
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      hasTorch = !!caps.torch;
+    }catch(e){}
+    torchBtn.disabled = !hasTorch;
+    torchLbl.textContent = hasTorch ? 'Flaş' : 'Flaş yok';
+    await video.play().catch(()=>{});
+    gate.style.display='none';
+    if(!running){ running=true; requestAnimationFrame(loop); }
+  }
+
+  function showError(e){
+    gate.style.display='flex';
+    let msg='Kamera açılamadı.';
+    if(e && e.name==='NotAllowedError') msg='Kamera izni reddedildi. Tarayıcı ayarlarından bu sayfaya kamera iznini verip tekrar dene.';
+    else if(e && e.name==='NotFoundError') msg='Kamera bulunamadı.';
+    else if(location.protocol!=='https:' && location.hostname!=='localhost')
+      msg='Kamera yalnızca güvenli bağlantıda (https) açılır. Sayfayı https:// adresinden açtığından emin ol.';
+    errBox.textContent = msg + (e&&e.message?(' ['+e.message+']'):'');
+  }
+
+  async function toggleTorch(){
+    if(!hasTorch||!track) return;
+    torchOn=!torchOn;
+    try{ await track.applyConstraints({advanced:[{torch:torchOn}]}); torchBtn.classList.toggle('on',torchOn); }
+    catch(e){ torchOn=false; torchBtn.classList.remove('on'); }
+  }
+
+  // ---- bright-spot detector ----
+  const PW=320; let PH=240;
+  function detect(){
+    const vw=video.videoWidth, vh=video.videoHeight;
+    if(!vw||!vh) return [];
+    PH=Math.round(PW*vh/vw); proc.width=PW; proc.height=PH;
+    pctx.drawImage(video,0,0,PW,PH);
+    let img;
+    try{ img=pctx.getImageData(0,0,PW,PH); }catch(e){ return []; }
+    const d=img.data, n=PW*PH;
+    const s=parseInt(sensInput.value,10)-1;
+    const thr=thrByMode[mode][s];
+    const mask=new Uint8Array(n);
+    for(let i=0;i<n;i++){
+      const r=d[i*4],g=d[i*4+1],b=d[i*4+2];
+      const lum=(r*0.299+g*0.587+b*0.114);
+      mask[i]= lum>=thr ?1:0;
+    }
+    // connected components (8-conn) via stack flood fill
+    const lab=new Int32Array(n).fill(-1);
+    const stack=new Int32Array(n);
+    const blobs=[];
+    const maxArea = Math.round(n*0.03); // reject big glare (windows, lamps)
+    const minArea = Math.max(2, Math.round(n*0.00006));
+    for(let p=0;p<n;p++){
+      if(!mask[p]||lab[p]!==-1) continue;
+      let sp=0; stack[sp++]=p; lab[p]=blobs.length;
+      let area=0,sx=0,sy=0,minx=PW,maxx=0,miny=PH,maxy=0,sumL=0;
+      while(sp>0){
+        const q=stack[--sp];
+        const qx=q%PW, qy=(q/PW)|0;
+        area++; sx+=qx; sy+=qy;
+        if(qx<minx)minx=qx; if(qx>maxx)maxx=qx; if(qy<miny)miny=qy; if(qy>maxy)maxy=qy;
+        const r=d[q*4],g=d[q*4+1],b=d[q*4+2]; sumL+=(r*0.299+g*0.587+b*0.114);
+        // neighbours
+        for(let dy=-1;dy<=1;dy++){
+          const ny=qy+dy; if(ny<0||ny>=PH)continue;
+          for(let dx=-1;dx<=1;dx++){
+            if(dx===0&&dy===0)continue;
+            const nx=qx+dx; if(nx<0||nx>=PW)continue;
+            const np=ny*PW+nx;
+            if(mask[np]&&lab[np]===-1){ lab[np]=blobs.length; stack[sp++]=np; }
+          }
+        }
+      }
+      const bw=maxx-minx+1, bh=maxy-miny+1;
+      const fill=area/(bw*bh);
+      const ar = bw>bh ? bw/bh : bh/bw; // aspect ratio >=1
+      // keep small, compact, roundish, not giant glare
+      if(area>=minArea && area<=maxArea && fill>=0.35 && ar<=2.6){
+        blobs.push({x:(sx/area)/PW, y:(sy/area)/PH, r:Math.max(bw,bh)/PW,
+          score:(sumL/area)/255});
+      } else {
+        blobs.push(null);
+      }
+    }
+    return blobs.filter(Boolean).sort((a,b)=>b.score-a.score).slice(0,12);
+  }
+
+  function draw(blobs){
+    const w=overlay.width=stage().w, h=overlay.height=stage().h;
+    octx.clearRect(0,0,w,h);
+    const cx=w/2, cy=h/2;
+    for(const b of blobs){
+      const x=b.x*w, y=b.y*h, rad=Math.max(16, b.r*w*1.6);
+      const near = Math.hypot(x-cx,y-cy) < Math.min(w,h)*0.12;
+      octx.strokeStyle = near?'#ff5d6c':'#2fe0c0';
+      octx.lineWidth=3; octx.beginPath(); octx.arc(x,y,rad,0,Math.PI*2); octx.stroke();
+      octx.beginPath(); octx.arc(x,y,2.5,0,Math.PI*2);
+      octx.fillStyle=octx.strokeStyle; octx.fill();
+    }
+  }
+  function stage(){ const r=document.getElementById('stage').getBoundingClientRect();
+    return {w:Math.round(r.width),h:Math.round(r.height)}; }
+
+  let last=0;
+  function loop(ts){
+    requestAnimationFrame(loop);
+    if(frozen) return;
+    if(ts-last<70) return; last=ts; // ~14fps
+    const blobs=detect();
+    draw(blobs);
+    const n=blobs.length;
+    hitTxt.textContent=n;
+    hitBadge.classList.toggle('alert', blobs.some(b=>Math.hypot(b.x-0.5,b.y-0.5)<0.12));
+  }
+
+  // ---- UI wiring ----
+  startBtn.addEventListener('click',()=>{ hint.innerHTML=hints.lens; restart(); });
+  torchBtn.addEventListener('click',toggleTorch);
+  freezeBtn.addEventListener('click',()=>{ frozen=!frozen; freezeBtn.classList.toggle('on',frozen);
+    freezeBtn.lastElementChild.textContent = frozen?'Çöz':'Dondur'; });
+  document.querySelectorAll('.mbtn').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+  sensInput.addEventListener('input',()=>{ sensVal.textContent=sensNames[sensInput.value-1]; });
+  document.getElementById('listBtn').addEventListener('click',()=>sheet.classList.add('open'));
+  document.getElementById('sheetClose').addEventListener('click',()=>sheet.classList.remove('open'));
+  sheet.addEventListener('click',e=>{ if(e.target===sheet) sheet.classList.remove('open'); });
+  window.addEventListener('resize',()=>{ overlay.width=stage().w; overlay.height=stage().h; });
+  hint.innerHTML=hints.lens;
+
+  // offline / add-to-home-screen
+  if('serviceWorker' in navigator){
+    window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+  }
+})();
+</script>
+</body>
+</html>

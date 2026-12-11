@@ -1,0 +1,14 @@
+{
+  "name": "Gizli Kamera Dedektörü",
+  "short_name": "Kamera Dedektörü",
+  "description": "Telefon kamerasıyla lens yansıması ve gece görüş (IR) LED'i arayarak gizli kameraları bulmaya yardım eder.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0e14",
+  "theme_color": "#0a0e14",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
