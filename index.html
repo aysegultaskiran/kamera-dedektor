@@ -202,12 +202,17 @@
   let stream=null, track=null, mode='lens', torchOn=false, frozen=false, running=false;
   let hasTorch=false;
   const sensNames=['Çok düşük','Düşük','Orta','Yüksek','Çok yüksek'];
-  // luminance threshold per sensitivity (lower = more sensitive = more hits)
-  const thrByMode={ lens:[250,242,232,220,205], ir:[235,220,205,188,170] };
+  // Katı eşikler: sadece neredeyse beyaz, keskin noktalar.
+  const thrByMode={ lens:[253,250,246,240,232], ir:[246,238,228,214,198] };
+  // Nokta ile çevresi arasındaki minimum parlaklık farkı (yüksek sens = düşük fark = daha çok işaret).
+  const contrastMin=[115,100,85,68,52];
+  // Çevre bu parlaklığın üstündeyse (geniş/aydınlık nesne) ele.
+  const surrCap=[115,130,148,165,185];
 
+  const MANUAL='<b>Flaş açılamadı.</b> Telefonun bildirim panelini yukarıdan aşağı çek, oradaki <b>El Feneri</b> düğmesini aç — aynı ışıktır, program yine çalışır. Sonra odayı yavaşça tara.';
   const hints={
-    lens:'<b>Lens modu:</b> Flaşı aç, telefonu yavaşça gezdir. Kamera mercekleri ışığı geri yansıtır; ekranda <b>minik parlak nokta</b> olarak işaretlenir. Her noktaya yaklaşıp incele.',
-    ir:'<b>Gece / IR modu:</b> Ön kameraya geçildi, flaşı kapat ve odayı karart. Gece görüşlü kameraların <b>kızılötesi LED\'leri</b> göz görmez ama burada parlar. Köşeleri, dedektörleri, saatleri tara.'
+    lens:'<b>Lens modu:</b> Flaşı (ya da telefonun el fenerini) aç, telefonu <b>yavaşça</b> gezdir, her noktada 2-3 sn bekle. Gerçek kamera lensi; etrafı karanlık, <b>küçük ve keskin parlak bir nokta</b> olarak işaretlenir. 1-2 metre uzaktan tara, işaretlenen noktaya yaklaşıp incele.',
+    ir:'<b>Gece / IR modu:</b> Ön kameraya geçildi, ışıkları kapat ve odayı karart. Gece görüşlü kameraların <b>kızılötesi LED\'leri</b> göz görmez ama burada parlar. Köşeleri, dedektörleri, saatleri tara.'
   };
 
   function setMode(m){
@@ -232,14 +237,11 @@
     }
     video.srcObject=stream;
     track=stream.getVideoTracks()[0];
-    // torch capability
+    // torch: bazı telefonlar yeteneği yanlış bildirir; yine de deneriz.
     hasTorch=false; torchOn=false; torchBtn.classList.remove('on');
-    try{
-      const caps = track.getCapabilities ? track.getCapabilities() : {};
-      hasTorch = !!caps.torch;
-    }catch(e){}
-    torchBtn.disabled = !hasTorch;
-    torchLbl.textContent = hasTorch ? 'Flaş' : 'Flaş yok';
+    try{ const caps = track.getCapabilities ? track.getCapabilities() : {}; hasTorch=!!caps.torch; }catch(e){}
+    torchBtn.disabled = (mode==='ir'); // ön kamerada flaş yok
+    torchLbl.textContent = 'Flaş';
     await video.play().catch(()=>{});
     gate.style.display='none';
     if(!running){ running=true; requestAnimationFrame(loop); }
@@ -256,13 +258,19 @@
   }
 
   async function toggleTorch(){
-    if(!hasTorch||!track) return;
-    torchOn=!torchOn;
-    try{ await track.applyConstraints({advanced:[{torch:torchOn}]}); torchBtn.classList.toggle('on',torchOn); }
-    catch(e){ torchOn=false; torchBtn.classList.remove('on'); }
+    if(!track) return;
+    const want=!torchOn;
+    try{
+      await track.applyConstraints({advanced:[{torch:want}]});
+      torchOn=want; torchBtn.classList.toggle('on',torchOn);
+      if(!torchOn) hint.innerHTML=hints[mode];
+    }catch(e){
+      torchOn=false; torchBtn.classList.remove('on');
+      hint.innerHTML=MANUAL; // tarayıcı flaşı açamıyor → elle aç
+    }
   }
 
-  // ---- bright-spot detector ----
+  // ---- bright-spot detector (katı: etrafı karanlık, keskin, küçük nokta) ----
   const PW=320; let PH=240;
   function detect(){
     const vw=video.videoWidth, vh=video.videoHeight;
@@ -273,52 +281,50 @@
     try{ img=pctx.getImageData(0,0,PW,PH); }catch(e){ return []; }
     const d=img.data, n=PW*PH;
     const s=parseInt(sensInput.value,10)-1;
-    const thr=thrByMode[mode][s];
+    const thr=thrByMode[mode][s], cMin=contrastMin[s], sCap=surrCap[s];
+    const L=new Float32Array(n);
+    for(let i=0;i<n;i++) L[i]=d[i*4]*0.299+d[i*4+1]*0.587+d[i*4+2]*0.114;
     const mask=new Uint8Array(n);
-    for(let i=0;i<n;i++){
-      const r=d[i*4],g=d[i*4+1],b=d[i*4+2];
-      const lum=(r*0.299+g*0.587+b*0.114);
-      mask[i]= lum>=thr ?1:0;
-    }
-    // connected components (8-conn) via stack flood fill
+    for(let i=0;i<n;i++) mask[i]= L[i]>=thr ?1:0;
     const lab=new Int32Array(n).fill(-1);
     const stack=new Int32Array(n);
-    const blobs=[];
-    const maxArea = Math.round(n*0.03); // reject big glare (windows, lamps)
-    const minArea = Math.max(2, Math.round(n*0.00006));
+    const out=[];
+    const maxArea=Math.max(6,Math.round(n*0.0016)); // yalnız küçük noktalar
+    const minArea=2;
+    let id=0;
     for(let p=0;p<n;p++){
       if(!mask[p]||lab[p]!==-1) continue;
-      let sp=0; stack[sp++]=p; lab[p]=blobs.length;
+      let sp=0; stack[sp++]=p; lab[p]=id;
       let area=0,sx=0,sy=0,minx=PW,maxx=0,miny=PH,maxy=0,sumL=0;
       while(sp>0){
         const q=stack[--sp];
         const qx=q%PW, qy=(q/PW)|0;
-        area++; sx+=qx; sy+=qy;
+        area++; sx+=qx; sy+=qy; sumL+=L[q];
         if(qx<minx)minx=qx; if(qx>maxx)maxx=qx; if(qy<miny)miny=qy; if(qy>maxy)maxy=qy;
-        const r=d[q*4],g=d[q*4+1],b=d[q*4+2]; sumL+=(r*0.299+g*0.587+b*0.114);
-        // neighbours
-        for(let dy=-1;dy<=1;dy++){
-          const ny=qy+dy; if(ny<0||ny>=PH)continue;
-          for(let dx=-1;dx<=1;dx++){
-            if(dx===0&&dy===0)continue;
-            const nx=qx+dx; if(nx<0||nx>=PW)continue;
-            const np=ny*PW+nx;
-            if(mask[np]&&lab[np]===-1){ lab[np]=blobs.length; stack[sp++]=np; }
-          }
-        }
+        for(let dy=-1;dy<=1;dy++){ const ny=qy+dy; if(ny<0||ny>=PH)continue;
+          for(let dx=-1;dx<=1;dx++){ if(!dx&&!dy)continue; const nx=qx+dx; if(nx<0||nx>=PW)continue;
+            const np=ny*PW+nx; if(mask[np]&&lab[np]===-1){ lab[np]=id; stack[sp++]=np; } } }
       }
+      id++;
       const bw=maxx-minx+1, bh=maxy-miny+1;
-      const fill=area/(bw*bh);
-      const ar = bw>bh ? bw/bh : bh/bw; // aspect ratio >=1
-      // keep small, compact, roundish, not giant glare
-      if(area>=minArea && area<=maxArea && fill>=0.35 && ar<=2.6){
-        blobs.push({x:(sx/area)/PW, y:(sy/area)/PH, r:Math.max(bw,bh)/PW,
-          score:(sumL/area)/255});
-      } else {
-        blobs.push(null);
+      if(area<minArea||area>maxArea) continue;           // çok küçük / çok büyük
+      if(area/(bw*bh)<0.45) continue;                    // dolgun/yuvarlak değil
+      const ar=bw>bh?bw/bh:bh/bw; if(ar>2.0) continue;   // uzun şerit değil
+      const blobMean=sumL/area;
+      const pad=Math.max(3,Math.max(bw,bh)*2);
+      const ex0=Math.max(0,minx-pad),ey0=Math.max(0,miny-pad);
+      const ex1=Math.min(PW-1,maxx+pad),ey1=Math.min(PH-1,maxy+pad);
+      let ss=0,sc=0;
+      for(let yy=ey0;yy<=ey1;yy++) for(let xx=ex0;xx<=ex1;xx++){
+        if(xx>=minx&&xx<=maxx&&yy>=miny&&yy<=maxy) continue;
+        ss+=L[yy*PW+xx]; sc++;
       }
+      const surr=sc?ss/sc:0;
+      if(surr>sCap) continue;                 // çevre aydınlıksa (ekran/geniş nesne) ele
+      if(blobMean-surr<cMin) continue;         // keskin kontrast yoksa ele
+      out.push({x:(sx/area)/PW, y:(sy/area)/PH, r:Math.max(bw,bh)/PW, score:blobMean-surr});
     }
-    return blobs.filter(Boolean).sort((a,b)=>b.score-a.score).slice(0,12);
+    return out.sort((a,b)=>b.score-a.score).slice(0,6);
   }
 
   function draw(blobs){
